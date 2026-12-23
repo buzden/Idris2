@@ -91,6 +91,9 @@ export
 cbv : EvalOpts
 cbv = { strategy := CBV } defaultOpts
 
+export
+data Cache : Type where
+
 mutual
   -- TODO swap arguments and type as `Scope -> Scoped`
   public export
@@ -104,7 +107,8 @@ mutual
                    LocalEnv free vars ->
                    Env Term free ->
                    Term (Scope.addInner free vars) -> Closure free
-       MkNFClosure : EvalOpts -> Env Term free -> NF free -> Closure free
+       MkNFClosure : EvalOpts -> Maybe (Env Term free) -> NF free -> Closure free
+       MkCached : Ref Cache (Maybe $ NF free) -> Closure free -> Closure free
 
   -- The head of a value: things you can apply arguments to
   public export

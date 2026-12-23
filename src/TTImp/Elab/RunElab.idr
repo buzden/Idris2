@@ -152,6 +152,19 @@ elabScript rig fc nest env script@(NDCon nfc nm t ar args) exp
         pathDoesNotEscape n     ("." ::rest) = pathDoesNotEscape n rest
         pathDoesNotEscape n     (_   ::rest) = pathDoesNotEscape (S n) rest
 
+    -- Normalise fresh constructor fields once, preserving already
+    -- normalised subtrees when another script step reuses them.
+    asClosure : Defs -> NF vars -> Core (Closure vars)
+    asClosure defs (NDCon loc name tag arity args) =
+      MkNFClosure withAll Nothing . NDCon loc name tag arity <$> traverse normaliseField args
+      where
+        normaliseField : (FC, Closure vars) -> Core (FC, Closure vars)
+        normaliseField arg@(_, MkNFClosure _ Nothing _) = pure arg
+        normaliseField (fc, cl) = do val <- evalClosure defs cl
+                                     pure (fc, !(asClosure defs val))
+    asClosure defs val@(NPrimVal {}) = pure $ MkNFClosure withAll Nothing val
+    asClosure defs val = pure $ toClosure withAll env !(quote defs env val)
+
     elabCon : Defs -> String -> List (Closure vars) -> Core (NF vars)
     elabCon defs "Pure" [_,val]
         = do empty <- clearDefs defs
@@ -160,16 +173,16 @@ elabScript rig fc nest env script@(NDCon nfc nm t ar args) exp
         -- fm : A -> B
         -- elab : A
         = do act <- elabScript rig fc nest env !(evalClosure defs act) exp
-             act <- quote defs env act
+             arg <- asClosure defs act
              fm <- evalClosure defs fm
-             applyToStack defs withHoles env fm [(getLoc act, toClosure withAll env act)]
+             applyToStack defs withHoles env fm [(getLoc act, arg)]
     elabCon defs "Ap" [_,_,actF,actX]
         -- actF : Elab (A -> B)
         -- actX : Elab A
         = do actF <- elabScript rig fc nest env !(evalClosure defs actF) exp
              actX <- elabScript rig fc nest env !(evalClosure defs actX) exp
-             actX <- quote defs env actX
-             applyToStack defs withHoles env actF [(getLoc actX, toClosure withAll env actX)]
+             arg <- asClosure defs actX
+             applyToStack defs withHoles env actF [(getLoc actX, arg)]
     elabCon defs "Bind" [_,_,act,k]
         -- act : Elab A
         -- k : A -> Elab B
@@ -179,9 +192,9 @@ elabScript rig fc nest env script@(NDCon nfc nm t ar args) exp
         -- 4) Run elabScript on the result stripping off Elab
         = do act <- elabScript rig fc nest env
                                 !(evalClosure defs act) exp
-             act <- quote defs env act
+             arg <- asClosure defs act
              k <- evalClosure defs k
-             r <- applyToStack defs withAll env k [(getLoc act, toClosure withAll env act)]
+             r <- applyToStack defs withAll env k [(getLoc act, arg)]
              elabScript rig fc nest env r exp
     elabCon defs "Fail" [_, mbfc, msg]
         = do msg' <- evalClosure defs msg

@@ -1,0 +1,11 @@
+1/1: Building Caching (Caching.idr)
+LOG sharing:0: bound: Just True
+LOG sharing:0: nested: (Just True, Just True)
+LOG sharing:0: bound': Just True
+LOG sharing:0: nested': (Just True, Just True)
+LOG sharing:0: checked: Just True
+LOG sharing:0: checked': Just (step' False)
+LOG sharing:0: literal: Just (step False)
+LOG sharing:0: let: Just (step False)
+LOG sharing:0: literal': Just (step' False)
+LOG sharing:0: let': Just (step' False)
