@@ -100,6 +100,13 @@ record TermWithEnv (free : Scope) where
     locEnv : LocalEnv free varsEnv
     term : Term $ Scope.addInner free varsEnv
 
+cache : Closure free -> Core (Closure free)
+cache cl@(MkClosure opts _ _ (App {}))
+    = if evalAll opts && not (holesOnly opts || argHolesOnly opts)
+         then pure $ MkCached !(newRef Cache Nothing) cl
+         else pure cl
+cache cl = pure cl
+
 parameters (defs : Defs) (topopts : EvalOpts)
   mutual
     eval : {auto c : Ref Ctxt Defs} ->
@@ -127,7 +134,7 @@ parameters (defs : Defs) (topopts : EvalOpts)
                      pure $ NBind fc x b'
                         (\defs', arg => evalWithOpts defs' topopts
                                                 env (arg :: locs) scope stk)
-             else eval env (mkClosure topopts locs env val :: locs) scope stk
+             else eval env (!(cache $ mkClosure topopts locs env val) :: locs) scope stk
     eval env locs (Bind fc x b scope) stk
         = do let b' = map (mkClosure topopts locs env) b
              pure $ NBind fc x b'
@@ -136,8 +143,8 @@ parameters (defs : Defs) (topopts : EvalOpts)
     eval env locs (App fc fn arg) stk
         = case strategy topopts of
                CBV => do arg' <- eval env locs arg []
-                         eval env locs fn ((fc, MkNFClosure topopts env arg') :: stk)
-               CBN => eval env locs fn ((fc, mkClosure topopts locs env arg) :: stk)
+                         eval env locs fn ((fc, MkNFClosure topopts (Just env) arg') :: stk)
+               CBN => eval env locs fn ((fc, !(cache $ mkClosure topopts locs env arg)) :: stk)
     eval env locs (As fc s n tm) stk
         = if removeAs topopts
              then eval env locs tm stk
@@ -222,7 +229,9 @@ parameters (defs : Defs) (topopts : EvalOpts)
     evalLocClosure env fc mrig stk (MkClosure opts locs' env' tm')
         = evalWithOpts defs opts env' locs' tm' stk
     evalLocClosure {free} env fc mrig stk (MkNFClosure opts env' nf)
-        = applyToStack env' nf stk
+        = applyToStack (fromMaybe env env') nf stk
+    evalLocClosure env fc mrig [] cl@(MkCached {}) = evalClosure defs cl
+    evalLocClosure env fc mrig stk (MkCached _ cl) = evalLocClosure env fc mrig stk cl
 
     evalLocal : {auto c : Ref Ctxt Defs} ->
                 {free : _} ->
@@ -253,7 +262,7 @@ parameters (defs : Defs) (topopts : EvalOpts)
                   LocalEnv free vars -> NF free ->
                   LocalEnv free vars
     updateLocal opts env Z First (x :: locs) nf
-        = MkNFClosure opts env nf :: locs
+        = MkNFClosure opts (Just env) nf :: locs
     updateLocal opts env (S idx) (Later p) (x :: locs) nf
         = x :: updateLocal opts env idx p locs nf
     updateLocal _ _ _ _ locs nf = locs
@@ -384,7 +393,7 @@ parameters (defs : Defs) (topopts : EvalOpts)
            env loc opts fc stk (NBind pfc x (Pi fc' r e aty) scty) (ConCase (UN (Basic "->")) tag [s,t] sc)
        = evalConAlt {more} env loc opts fc stk [s,t]
                   [aty,
-                   MkNFClosure opts env (NBind pfc x (Lam fc' r e aty) scty)]
+                   MkNFClosure opts (Just env) (NBind pfc x (Lam fc' r e aty) scty)]
                   sc
     tryAlt {more}
            env loc opts fc stk (NBind pfc x (Pi fc' r e aty) scty) (ConCase nm tag args sc)
@@ -561,8 +570,21 @@ evalWithOpts {vars} defs opts = eval {vars} defs opts
 
 evalClosure defs (MkClosure opts locs env tm)
     = eval defs opts env locs tm []
-evalClosure defs (MkNFClosure opts env nf)
+evalClosure defs (MkNFClosure opts (Just env) nf)
     = applyToStack defs opts env nf []
+evalClosure defs (MkNFClosure _ Nothing nf) = pure nf
+-- A restricted context must see the original thunk. A stuck application
+-- may become reducible as elaboration solves metavariables.
+evalClosure defs (MkCached ref cl)
+    = if inlineOnly (gamma defs) then evalClosure defs cl else do
+        Nothing <- get Cache
+          | Just val => pure val
+        val <- evalClosure defs cl
+        case val of
+          NApp {} => pure ()
+          NForce {} => pure ()
+          _ => put Cache $ Just val
+        pure val
 
 export
 evalClosureWithOpts : {auto c : Ref Ctxt Defs} ->
@@ -570,8 +592,11 @@ evalClosureWithOpts : {auto c : Ref Ctxt Defs} ->
                       Defs -> EvalOpts -> Closure free -> Core (NF free)
 evalClosureWithOpts defs opts (MkClosure _ locs env tm)
     = eval defs opts env locs tm []
-evalClosureWithOpts defs opts (MkNFClosure _ env nf)
+evalClosureWithOpts defs opts (MkNFClosure _ (Just env) nf)
     = applyToStack defs opts env nf []
+evalClosureWithOpts defs opts (MkNFClosure _ Nothing nf) = pure nf
+evalClosureWithOpts defs opts (MkCached _ cl)
+    = evalClosureWithOpts defs opts cl
 
 export
 nf : {auto c : Ref Ctxt Defs} ->

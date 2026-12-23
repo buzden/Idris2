@@ -217,6 +217,7 @@ mutual
           = MkClosure ({ holesOnly := True,
                          argHolesOnly := True } opts)
                       locs env tm
+      toHolesOnly (MkCached _ cl) = toHolesOnly cl
       toHolesOnly c = c
   quoteGenNF q opts defs bound env (NForce fc r arg args)
       = do args' <- quoteArgsWithFC q opts defs bound env args
